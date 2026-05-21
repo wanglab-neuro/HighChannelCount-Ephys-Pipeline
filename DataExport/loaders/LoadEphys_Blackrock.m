@@ -1,4 +1,4 @@
-function [data,rec,spikes,TTLs]=LoadEphys_Blackrock(dName,fName)
+function [data,rec,spikes,TTLs] = LoadEphys_Blackrock(dName,fName,fillMissing)
 
 %% Blackrock data. File extension depends on sampling rate
 %         500 S/s: Records at 500 samples/second. Saved as NS1 file.
@@ -8,252 +8,327 @@ function [data,rec,spikes,TTLs]=LoadEphys_Blackrock(dName,fName)
 %         30 kS/s: Records at 30k samples/second. Saved as NS5 file.
 %         Raw: Records the raw data at 30k samples/second. Saved as NS6 file.
 
+if nargin < 3
+    fillMissing = true;
+end
+
 wb = waitbar( 0, 'Reading Data File...' );
 tic
 data = openNSx(fullfile(dName,fName));
 
-if iscell(data.Data) && size(data.Data,2)>1 %gets splitted into two cells sometimes for no reason
-    data.Data=[data.Data{:}]; %remove extra data.Data=data.Data(:,1:63068290);
+if iscell(data.Data) && size(data.Data,2) > 1 % gets split into two cells sometimes for no reason
+    data.Data = [data.Data{:}];
 end
 
-spikes=struct('clusters',[],'electrodes',[],'spikeTimes',[],'waveForms',[],'metadata',[]);
+spikes = struct('clusters',[], 'electrodes',[], 'spikeTimes',[], 'waveForms',[], 'metadata',[]);
 
 % Get channel info and spike data
-eventData=openNEV(fullfile(dName,[fName(1:end-3) 'nev']),'overwrite');
-spikes.clusters=eventData.Data.Spikes.Unit;
-spikes.electrodes=eventData.Data.Spikes.Electrode;
-spikes.spikeTimes=eventData.Data.Spikes.TimeStamp;
-spikes.waveForms=eventData.Data.Spikes.Waveform;
+eventData = openNEV(fullfile(dName,[fName(1:end-3) 'nev']),'overwrite','nomat');
+spikes.clusters = eventData.Data.Spikes.Unit;
+spikes.electrodes = eventData.Data.Spikes.Electrode;
+spikes.spikeTimes = eventData.Data.Spikes.TimeStamp;
+spikes.waveForms = eventData.Data.Spikes.Waveform;
 
 if ~isfield(data,'ElectrodesInfo') %depend on file format version
-    data=CatStruct(data,rmfield(eventData,{'Data','MetaTags'}));
+    data = CatStruct(data, rmfield(eventData,{'Data','MetaTags'}));
 end
-%     analogData = openNSxNew([fname(1:end-1) '2']);
-%get basic info about recording
-rec.dirName=dName;
-rec.fileName=fName;
-rec.duration_sec=data.MetaTags.DataDurationSec;
-rec.dataPoints= data.MetaTags.DataPoints;
-rec.samplingRate=data.MetaTags.SamplingFreq;
-rec.bitResolution=0.25; % +/-8 mV @ 16-Bit => 16000/2^16 = 0.2441 uV
-rec.chanID=data.MetaTags.ChannelID;
-[~,rec.chanList]=sort(rec.chanID); [~,rec.chanList]=sort(rec.chanList);
+% get basic info about recording
+rec.dirName = dName;
+rec.fileName = fName;
+rec.duration_sec = data.MetaTags.DataDurationSec;
+rec.dataPoints = data.MetaTags.DataPoints;
+rec.samplingRate = data.MetaTags.SamplingFreq;
+rec.bitResolution = 0.25; % +/-8 mV @ 16-Bit => 16000/2^16 = 0.2441 uV
+rec.chanID = data.MetaTags.ChannelID;
+[~,rec.chanList] = sort(rec.chanID);
+[~,rec.chanList] = sort(rec.chanList);
 if ~isfield(data.ElectrodesInfo,'Label') || ...
         (isfield(data.ElectrodesInfo,'Label') && ...
         ~sum(cellfun(@(x) contains(x,'ainp1'),{data.ElectrodesInfo.Label})))
     % maybe no Analog channels were recorded but caution: they may be
     % labeled as any digital channel. Check Connector banks
-    analogChannels=cellfun(@(x) contains(x,'D'),{data.ElectrodesInfo.ConnectorBank});
-    rec.chanID=rec.chanID(ismember(rec.chanList,find(~analogChannels)));
+    analogChannels = cellfun(@(x) contains(x,'D'),{data.ElectrodesInfo.ConnectorBank});
+    rec.chanID = rec.chanID(ismember(rec.chanList,find(~analogChannels)));
     if isempty(rec.chanID)
         % check whether recording was actually done with the analog channel
-        analogChIdx=contains(data.ElectrodesInfo.Label,{'Dam80'});
-        data.Data=data.Data(analogChIdx,:);
+        analogChIdx = contains(data.ElectrodesInfo.Label,{'Dam80'});
+        data.Data = data.Data(analogChIdx,:);
     else
-        data.Data=data.Data(ismember(rec.chanList,find(~analogChannels)),:);
+        data.Data = data.Data(ismember(rec.chanList,find(~analogChannels)),:);
     end
 end
-rec.numRecChan=size(data.Data,1); %data.MetaTags.ChannelCount;  %number of raw data channels.
-%         rec.date=[cell2mat(regexp(data.MetaTags.DateTime,'^.+\d(?= )','match'))...
-%             '_' cell2mat(regexp(data.MetaTags.DateTime,'(?<= )\d.+','match'))];
-%         rec.date=regexprep(rec.date,'\W','_');
-rec.date=data.MetaTags.DateTime;
-rec.start_time=datevec(data.MetaTags.DateTime);
+rec.numRecChan = size(data.Data,1);
+rec.date = data.MetaTags.DateTime;
+rec.start_time = datevec(data.MetaTags.DateTime);
 if ~isempty(data.MetaTags.DateTimeRaw)
-    rec.start_time=[rec.start_time(4:6),data.MetaTags.DateTimeRaw(end)];
+    rec.start_time = [rec.start_time(4:6),data.MetaTags.DateTimeRaw(end)];
 else
-    rec.start_time=[rec.start_time(4:6)];
+    rec.start_time = [rec.start_time(4:6)];
 end
+
 % keep only raw data in data variable
-data=data.Data;
+data = data.Data;
+
+channelNumValues = int16([16, 32, 64, 128]);
+chanDiff = channelNumValues - int16(max(rec.chanID));
+expectedChanNum = uint16(channelNumValues(chanDiff == min(abs(chanDiff))));
+
+if rec.numRecChan < expectedChanNum && fillMissing
+    % Find missing channels and add as null data
+    expandedData = zeros(expectedChanNum,size(data,2),'int16');
+    expandedData(rec.chanID,:) = data;
+    data = expandedData;
+    clearvars expandedData
+    rec.chanID = 1:expectedChanNum;
+    [~,rec.chanList] = sort(rec.chanID);
+    rec.numRecChan = expectedChanNum;
+end
+
 disp(['took ' num2str(toc) ' seconds to load data']);
-rec.sys='Blackrock';
+rec.sys = 'Blackrock';
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %% get TTL times and structure
-
 waitbar( 0.5, wb, 'getting TTL times and structure');
-TTLs=struct('channelType',[],'timeBase',[],'start',[],'end',[],'interval',[],...
-    'TTLtimes',[],'samplingRate',[],'continuous',[]);
+TTLs = struct('channelType',[], 'timeBase',[], 'start',[], 'end',[], 'interval',[], ...
+    'TTLtimes',[], 'samplingRate',[], 'continuous',[]);
 
-%% check NEV file first, even if NS file is in argument
-% NEV files contain records of digital pin events, where TTL should be
-% eventData=openNEV([fName(1:end-3), 'nev']);
-
-samplingRate=double(eventData.MetaTags.SampleRes);
-digInEvents=eventData.Data.SerialDigitalIO.UnparsedData;
-digInTimes=double(eventData.Data.SerialDigitalIO.TimeStamp); %TimeStampSec i interval in ms?
+samplingRate = double(eventData.MetaTags.SampleRes);
+digInEvents = eventData.Data.SerialDigitalIO.UnparsedData;
+digInTimes = double(eventData.Data.SerialDigitalIO.TimeStamp);
 
 %% find TTL detection type: rising only, or rising + falling
-if mode(diff(digInTimes))> samplingRate/1000 % TTL timestamp > 1ms
+if mode(diff(digInTimes)) > (samplingRate / 1000) % TTL timestamp < 1 ms
     TTLtype = 'rise';
 else
-    TTLtype = 'rise&fall'; %this is a default assumption. If output gives half expected TTL number, correct that here
+    TTLtype = 'rise&fall';
 end
 
-%% load TTLs
-% Given 2 inputs in Port 0 and 1
-% No input              => bin2dec('00') = 0
-% input on Port 0 only  => bin2dec('10') = 2
-% input on Port 1 only  => bin2dec('01') = 1
-% input on both ports   => bin2dec('11') = 3
-
-TTL_ID=logical(dec2bin(digInEvents)-'0');
+%% Load Digital TTLs
+TTL_ID = logical(fliplr(dec2bin(digInEvents) - '0'));
 if ~isempty(TTL_ID)
-    TTLs=rmfield(TTLs,'continuous');%     clear TTLs;
-    channelIDs=strsplit(deblank(eventData.IOLabels{1, 2}),'_');
-    if size(TTL_ID,2)>size(channelIDs,2)
-        %not enough labels in digital channel naming
-        % Option 1 -> label belongs to DIG label dictionary 
-        labelDict={'CZ'};
-        labelMatchIdx=cellfun(@(x) contains(channelIDs,x), labelDict);
+    TTLs = rmfield(TTLs,'continuous');
+    channelIDs = strsplit(deblank(eventData.IOLabels{1, 2}),'_');
+    if size(TTL_ID,2) > size(channelIDs,2)
+        labelDict = {'CZ'};
+        labelMatchIdx = cellfun(@(x) contains(channelIDs,x), labelDict);
         if any(labelMatchIdx)
             switch labelDict{labelMatchIdx}
                 case 'CZ'
-                    channelIDs{1}='Camera';
-                    channelIDs{2}='Zaber';
+                    channelIDs{1} = 'Camera';
+                    channelIDs{2} = 'Zaber';
+                    TTL_ID(:,3:end) = [];
                 otherwise
             end
         else
-            % Option 2 -> set extra channel names
-            for digCh=size(channelIDs,2)+(1:size(TTL_ID,2)-size(channelIDs,2))
-                channelIDs{digCh}=['DIGIN_' num2str(digCh)];
+            for digCh = size(channelIDs,2) + (1:size(TTL_ID,2) - size(channelIDs,2))
+                channelIDs{digCh} = ['DIGIN_' num2str(digCh)];
             end
         end
     end
-    for TTLChan=size(TTL_ID,2):-1:1 %Option 2: keep only the labeled channels -> size(TTL_ID,2)-size(channelIDs,2)+1
+    for TTLChan = size(TTL_ID,2):-1:1
         if any(TTL_ID(:,TTLChan))
+            if contains(channelIDs{TTLChan}, 'Camera')
+                TTLtype = 'rise';
+            elseif strcmp(channelIDs{TTLChan}, 'Zaber')
+                TTLtype = 'rise&fall';
+            end
             switch TTLtype
                 case 'rise'
-                    TTLIdx=find(TTL_ID(:,TTLChan));
-                    %then need to define TTL duration
-                    TTLdur= mode(diff(digInTimes(TTLIdx)))/2; % assuming 50% cycle - this is only to have an estimate for camera TTLs - not laser or trials
-                    TTLdur= min([TTLdur samplingRate/1000]); % set upper boundary to a reasonable duration (1ms)
-                    % remove TTLs instance shorter than that duration
-                    TTLIdx=TTLIdx(~ismember(TTLIdx, find(diff(digInTimes(TTLIdx))<TTLdur)+1));
+                    TTLIdx = find(TTL_ID(:,TTLChan));
+                    TTLdur = mode(diff(digInTimes(TTLIdx)))/2;
+                    TTLdur = max([TTLdur samplingRate/1000]);
+                    TTLIdx = TTLIdx(~ismember(TTLIdx, find(diff(digInTimes(TTLIdx))<TTLdur)+1));
                 case 'rise&fall'
-                    TTLIdx=bwconncomp(TTL_ID(:,TTLChan));%'PixelIdxList'
-                    
-                    if TTLIdx.NumObjects==1 %e.g., when only camera sync TTL, no laser pulses
+                    TTLIdx = bwconncomp(TTL_ID(:,TTLChan));
+                    if TTLIdx.NumObjects==1
                         disp('Only one TTL channel. Check results, this bit of code in LoadEphys_Blackrock hasnt been tested');
                         keyboard;
-                        %                     TTLIdx=TTLIdx.PixelIdxList{:};
                     end
-                    TTLdur=mode(cellfun(@(pulse) digInTimes(pulse(end))-digInTimes(pulse(1))+1,...
-                        TTLIdx.PixelIdxList));
-                    %                     TTLdur= mode(diff(digInTimes([TTLIdx; find([0; diff(TTL_ID(:,TTLChan))])])));
-                    TTLIdx=cellfun(@(pulse) pulse(1), TTLIdx.PixelIdxList);
-                    if TTLIdx(1)==1
-                        TTLIdx=TTLIdx(2:end); %starting on high
+                    TTLIdx_fall = bwconncomp(~TTL_ID(:,TTLChan));
+                    if numel(TTLIdx_fall.PixelIdxList) > numel(TTLIdx.PixelIdxList)
+                        TTLIdx_fall.PixelIdxList = TTLIdx_fall.PixelIdxList(1:end-1);
                     end
+                    try
+                        TTLdur = cell2mat(cellfun(@(rise,fall) digInTimes(fall) - digInTimes(rise), ...
+                            TTLIdx.PixelIdxList, TTLIdx_fall.PixelIdxList, 'Uni',0));
+                    catch
+                        TTLdur = cell2mat(cellfun(@(rise) numel(rise), TTLIdx.PixelIdxList, 'Uni',0));
+                    end
+                    TTLIdx = cellfun(@(pulse) pulse(1), TTLIdx.PixelIdxList);
                     if TTLIdx(end)==numel(digInEvents)
-                        TTLIdx=TTLIdx(1:end-1); %spurious event
+                        TTLIdx = TTLIdx(1:end-1);
+                        TTLdur = TTLdur(1:end-1);
+                    end
+                    if TTLIdx(1)==1
+                        TTLIdx = TTLIdx(2:end);
+                        TTLdur = TTLdur(2:end);
                     end
             end
             try
-                chNum=size(TTL_ID,2)-TTLChan+1;
-                TTLs(chNum).channelType=channelIDs{chNum};
-                TTLs(chNum).start=digInTimes(TTLIdx)'/samplingRate;
-                TTLs(chNum).end=digInTimes(TTLIdx)'/samplingRate + (TTLdur/samplingRate);
-                TTLs(chNum).interval=mode(diff(TTLs(chNum).start));
-                TTLs(chNum).timeBase='s';
-                TTLs(chNum).samplingRate=samplingRate;
-                TTLs(chNum).TTLtimes=digInTimes(TTLIdx);
-                
-                %                 TTLs{size(TTL_ID,2)-TTLChan+1}=...
-                %                     struct('TTLtimes',digInTimes(TTLIdx)/sampleRate,...
-                %                     'samplingRate',1,...
-                %                     'start',digInTimes(TTLIdx)'/sampleRate,...
-                %                     'end',digInTimes(TTLIdx)'/sampleRate + (TTLdur/sampleRate));
-                %ConvTTLtoTrials(digInTimes(TTLIdx),TTLdur,sampleRate);
-            catch
+                chNum = size(TTL_ID,2) - TTLChan + 1;
+                TTLs(chNum).channelType = channelIDs{TTLChan};
+                TTLs(chNum).start = shiftdim(digInTimes(TTLIdx)) / samplingRate;
+                TTLs(chNum).end = shiftdim(digInTimes(TTLIdx) + TTLdur) / samplingRate;
+                TTLs(chNum).interval = median(diff(TTLs(chNum).start));
+                TTLs(chNum).timeBase = 'sec';
+                TTLs(chNum).samplingRate = samplingRate;
+                TTLs(chNum).TTLtimes = shiftdim(digInTimes(TTLIdx));
+                disp(['Extracted ' num2str(numel(TTLs(chNum).TTLtimes)) ' ' channelIDs{TTLChan} ' TTLs from digital...']);
+            catch e
+                disp(e)
                 continue;
             end
         else
             continue;
         end
     end
-    
+
 elseif contains(fName,'.nev')
     %find which analog channel has inputs
-    TTLChannel=cellfun(@(x) contains(x','ain'),{eventData.ElectrodesInfo.ElectrodeLabel}) & ...
+    TTLChannel = cellfun(@(x) contains(x','ain'),{eventData.ElectrodesInfo.ElectrodeLabel}) & ...
         [eventData.ElectrodesInfo.DigitalFactor]>1000 & [eventData.ElectrodesInfo.HighThreshold]>0;
     if sum(TTLChannel)==0 %then assume TTL was AIN 1
-        TTLChannel=cellfun(@(x) contains(x','ainp1'),{eventData.ElectrodesInfo.ElectrodeLabel}) & ...
-            [eventData.ElectrodesInfo.DigitalFactor]>1000; %may be a proper label like "Camera"
+        TTLChannel = cellfun(@(x) contains(x','ainp1'),{eventData.ElectrodesInfo.ElectrodeLabel}) & ...
+            [eventData.ElectrodesInfo.DigitalFactor]>1000;
     end
-    
-    TTLChannel=eventData.ElectrodesInfo(TTLChannel).ElectrodeID;
-    TTL_times=eventData.Data.Spikes.TimeStamp(eventData.Data.Spikes.Electrode==TTLChannel);
-    TTL_shapes=eventData.Data.Spikes.Waveform(:,eventData.Data.Spikes.Electrode==TTLChannel);
-    artifactsIdx=median(TTL_shapes)<mean(median(TTL_shapes))/10;
-    %             figure; plot(TTL_shapes(:,~artifactsIdx));
-    TTLs.start=TTL_times(~artifactsIdx);
+
+    TTLChannel = eventData.ElectrodesInfo(TTLChannel).ElectrodeID;
+    TTL_times = eventData.Data.Spikes.TimeStamp(eventData.Data.Spikes.Electrode==TTLChannel);
+    TTL_shapes = eventData.Data.Spikes.Waveform(:,eventData.Data.Spikes.Electrode==TTLChannel);
+    artifactsIdx = median(TTL_shapes) < mean(median(TTL_shapes)) / 10;
+    TTLs.start = TTL_times(~artifactsIdx);
 else % check analog channels in NS file
     if contains(fName,filesep)
         analogChannel = openNSx(fName);
     else
         try
-            syncfName=strrep(fName,'ns6','ns4'); %'nev' ns4: analog channel recorded at 10kHz
+            syncfName = strrep(fName,'ns6','ns4'); % ns4: analog channel recorded at 10kHz
             analogChannel = openNSx([cd filesep syncfName]);
         catch
-            syncfName=strrep(fName,'ns6','ns2'); %ns2 -> TTL recorded at 1kHz (old setup)
+            syncfName = strrep(fName,'ns6','ns2'); % ns2: TTL recorded at 1kHz
             analogChannel = openNSx([cd filesep syncfName]);
         end
-        %               analogChannel = openNEV([cd filesep syncfName]);
     end
-    % openNEV returns struct('MetaTags',[], 'ElectrodesInfo', [], 'Data', []);
-    % openNSx returns  struct('MetaTags',[],'Data',[], 'RawData', []);
-    % in some other version, openNSx also returned 'ElectrodesInfo'
-    %       %send sync TTL to AIN1, which is Channel 129. AIN2 is 130. AIN3 is 131
+    % Analog TTL channels (e.g., camera sync on AIN1, laser on AIN1, trial on AIN2/3)
     TTLchannelIDs = [129, 130, 131];
-    if any(ismember([analogChannel.MetaTags.ChannelID], TTLchannelIDs)) %check that it is present
-        analogChannels=find(ismember([analogChannel.MetaTags.ChannelID], TTLchannelIDs));
-        %         if sum(cellfun(@(x)
-        %         contains(x,'ainp1'),{analogChannel.ElectrodesInfo.Label}));
-        %             analogChannels=cellfun(@(x) contains(x,'ainp1'),{analogChannel.ElectrodesInfo.Label})
+    if any(ismember([analogChannel.MetaTags.ChannelID], TTLchannelIDs))
+        analogChannels = find(ismember([analogChannel.MetaTags.ChannelID], TTLchannelIDs));
     elseif any(cellfun(@(x) contains(x,'D'),{analogChannel.ElectrodesInfo.ConnectorBank}))
-        analogChannels=cellfun(@(x) contains(x,'D'),{analogChannel.ElectrodesInfo.ConnectorBank});
+        analogChannels = cellfun(@(x) contains(x,'D'),{analogChannel.ElectrodesInfo.ConnectorBank});
     end
-    analogTTLTrace=analogChannel.Data(analogChannels,:); %send sync TTL to AINP1
+    analogTTLTrace = analogChannel.Data(analogChannels,:);
     if ~isempty(analogTTLTrace) && ~iscell(analogTTLTrace)
         clear TTLs;
-        for TTLChan=1:size(analogTTLTrace,1)
-            [TTLtimes,TTLdur]=ContinuousToTTL(analogTTLTrace(TTLChan,:),analogChannel.MetaTags.SamplingFreq,'keepfirstonly');
+        for TTLChan = 1:size(analogTTLTrace,1)
+            [TTLtimes,TTLdur] = ContinuousToTTL(analogTTLTrace(TTLChan,:),analogChannel.MetaTags.SamplingFreq,'keepfirstonly');
             if ~isempty(TTLtimes)
-                TTLs{TTLChan}=ConvTTLtoTrials(TTLtimes,TTLdur,analogChannel.MetaTags.SamplingFreq);
+                TTLs{TTLChan} = ConvTTLtoTrials(TTLtimes,TTLdur,analogChannel.MetaTags.SamplingFreq);
             end
         end
         if size(TTLs,2)==1
-            TTLs=TTLs{1};
+            TTLs = TTLs{1};
         end
     end
 end
-%% Check "backup" TTL recordings on analog channel. 
+%% Check "backup" TTL recordings on analog channel
 buFileName = strrep(fName,'ns6','ns5');
-if logical(exist(buFileName,'file'))
+if exist(buFileName,'file')~=0
     buTTLs = openNSx(buFileName);
-    if contains(buTTLs.ElectrodesInfo.Label,'camera')
+    if any(contains(extractfield(buTTLs.ElectrodesInfo,'Label'),'camera'))
+        camTTL = find(contains(extractfield(buTTLs.ElectrodesInfo,'Label'),'camera'));
         analogTTLTrace = buTTLs.Data;
-        [TTLtimes,TTLdur] = ContinuousToTTL(analogTTLTrace(TTLChan,:), buTTLs.MetaTags.SamplingFreq, 'regularinterval');
+        [TTLtimes,TTLdur] = ContinuousToTTL(analogTTLTrace(camTTL,:), buTTLs.MetaTags.SamplingFreq, 'regularinterval');
         if ~isempty(TTLtimes)
-            buTTLs.TTLs = ConvTTLtoTrials(TTLtimes, TTLdur, buTTLs.MetaTags.SamplingFreq);
+            try
+                buTTLs.TTLs = ConvTTLtoTrials(TTLtimes, TTLdur, buTTLs.MetaTags.SamplingFreq);
+            catch e
+                disp(e)
+                buTTLs.TTLs = [];
+            end
         end
-        
-        newRow = size(TTLs,2) + 1;
-        TTLs(newRow).channelType = 'Camera';
-        TTLs(newRow).start = shiftdim(buTTLs.TTLs(2).start / 1000);
-        TTLs(newRow).end = shiftdim(buTTLs.TTLs(2).end / 1000);
-        TTLs(newRow).interval = mode(diff(TTLs(newRow).start));
-        TTLs(newRow).timeBase = 's';
-        TTLs(newRow).samplingRate = buTTLs.MetaTags.SamplingFreq;
-        TTLs(newRow).TTLtimes = buTTLs.TTLs(1).TTLtimes;
+        if isfield(buTTLs,'TTLs') && ~isempty(buTTLs.TTLs)
+            newRow = size(TTLs,2) + 1;
+            TTLs(newRow).channelType = 'Camera';
+            TTLs(newRow).start = shiftdim(TTLtimes / samplingRate);
+            TTLs(newRow).end = shiftdim((TTLtimes + TTLdur) / samplingRate);
+            TTLs(newRow).interval = median(diff(TTLs(newRow).start));
+            TTLs(newRow).timeBase = 's';
+            TTLs(newRow).samplingRate = buTTLs.MetaTags.SamplingFreq;
+            TTLs(newRow).TTLtimes = shiftdim(TTLtimes);
+            disp(['Extracted ' num2str(numel(TTLtimes)) ' ' TTLs(newRow).channelType ' TTLs from analog...']);
+        end
+    end
+
+    if any(contains(extractfield(buTTLs.ElectrodesInfo,'Label'),'zaber'))
+        zaberTTL = find(contains(extractfield(buTTLs.ElectrodesInfo,'Label'),'zaber'));
+        [TTLtimes,TTLdur] = ContinuousToTTL(buTTLs.Data(zaberTTL,:), buTTLs.MetaTags.SamplingFreq, 'keepfirstonly');
+        if ~isempty(TTLtimes)
+            try
+                buTTLs.TTLs = ConvTTLtoTrials(TTLtimes, TTLdur, buTTLs.MetaTags.SamplingFreq);
+            catch e
+                disp(e)
+                buTTLs.TTLs = [];
+            end
+        end
+        if isfield(buTTLs,'TTLs') && ~isempty(buTTLs.TTLs)
+            newRow = size(TTLs,2) + 1;
+            TTLs(newRow).channelType = 'Zaber';
+            TTLs(newRow).start = shiftdim(TTLtimes / samplingRate);
+            TTLs(newRow).end = shiftdim((TTLtimes + TTLdur) / samplingRate);
+            TTLs(newRow).interval = median(diff(TTLs(newRow).start));
+            TTLs(newRow).timeBase = 's';
+            TTLs(newRow).samplingRate = buTTLs.MetaTags.SamplingFreq;
+            TTLs(newRow).TTLtimes = shiftdim(TTLtimes);
+            disp(['Extracted ' num2str(numel(TTLtimes)) ' ' TTLs(newRow).channelType ' TTLs from analog...']);
+        end
+    end
+
+    if any(contains(extractfield(buTTLs.ElectrodesInfo,'Label'),'laser'))
+        laserTTL = find(contains(extractfield(buTTLs.ElectrodesInfo,'Label'),'laser'));
+        [TTLtimes,TTLdur] = ContinuousToTTL(buTTLs.Data(laserTTL,:), buTTLs.MetaTags.SamplingFreq, 'keepfirstonly');
+        if ~isempty(TTLtimes)
+            try
+                buTTLs.TTLs = ConvTTLtoTrials(TTLtimes, TTLdur, buTTLs.MetaTags.SamplingFreq);
+            catch e
+                disp(e)
+                buTTLs.TTLs = [];
+            end
+        end
+        if isfield(buTTLs,'TTLs') && ~isempty(buTTLs.TTLs)
+            newRow = size(TTLs,2) + 1;
+            TTLs(newRow).channelType = 'Laser';
+            TTLs(newRow).start = shiftdim(TTLtimes / samplingRate);
+            TTLs(newRow).end = shiftdim((TTLtimes + TTLdur) / samplingRate);
+            TTLs(newRow).interval = median(diff(TTLs(newRow).start));
+            TTLs(newRow).timeBase = 's';
+            TTLs(newRow).samplingRate = buTTLs.MetaTags.SamplingFreq;
+            TTLs(newRow).TTLtimes = shiftdim(TTLtimes);
+            disp(['Extracted ' num2str(numel(TTLtimes)) ' ' TTLs(newRow).channelType ' TTLs from analog...']);
+        end
     end
 end
 
-if any(cellfun(@isempty,{TTLs.channelType}))
-    %     TTLs=AssignTTLs(TTLs);
-    TTLs=TTLs(~cellfun(@isempty,{TTLs.channelType}));
+if isfield(TTLs,'channelType')
+    if any(cellfun(@isempty,{TTLs.channelType}))
+        TTLs = TTLs(~cellfun(@isempty,{TTLs.channelType}));
+    end
+    [channelTypes,~,channelTypeID] = unique({TTLs.channelType});
+    channelTypeCount = hist(channelTypeID,unique(channelTypeID));
+    duplicateChannel = channelTypeCount>1;
+    if any(duplicateChannel)
+        duplicateChannelTypes = channelTypes(duplicateChannel);
+        remIdx = cell(numel(duplicateChannelTypes), 1);
+        for remChan = 1:numel(duplicateChannelTypes)
+           chanTypeToRem = duplicateChannelTypes{remChan};
+           chanTypeIndex = find(contains({TTLs.channelType},chanTypeToRem));
+           remIdx{remChan} = chanTypeIndex(1:end-1);
+        end
+        remIdx = [remIdx{:}];
+        keepIdx = 1:size(TTLs,2);
+        keepIdx = keepIdx(~ismember(keepIdx,remIdx));
+        TTLs = TTLs(keepIdx);
+    end
 end
 
 close(wb);

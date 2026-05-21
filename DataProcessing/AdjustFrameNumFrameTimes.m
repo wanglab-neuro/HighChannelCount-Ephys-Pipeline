@@ -1,4 +1,4 @@
-function [wtData,vidTimes]=AdjustFrameNumFrameTimes(wtData,vidTimes,unitBase)
+function [wtData,vidTimes,changeIdx]=AdjustFrameNumFrameTimes(wtData,vidTimes,unitBase)
 
 % If there are more vSync TTLS than video frames, fix it.
 % Assuming that video recording strictly occured within boundaries of ephys
@@ -6,6 +6,8 @@ function [wtData,vidTimes]=AdjustFrameNumFrameTimes(wtData,vidTimes,unitBase)
 % video recording file, with the camera's last TTLs being recorded by the
 % ephys acquisition system, but the corresponding frames not recorded in
 % the video file. Adjust behavior data accordingly
+
+initial_vidTimes=vidTimes;
 
 wtFld=fieldnames(wtData.whiskers);
 if any(contains(wtFld,{'Angle','angle'}))
@@ -52,3 +54,6 @@ elseif frameNumDiff > 0 % More problematic case
         end
     end
 end
+
+% diff
+changeIdx=~ismember(initial_vidTimes,vidTimes);

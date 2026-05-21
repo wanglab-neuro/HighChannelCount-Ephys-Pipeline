@@ -9,6 +9,7 @@ fprintf(fid,'{\r\n');
 
 notesFile=fullfile(regexp(rootDir,['.+(?=\' filesep '.+$)'],'match','once'),...
     [recInfo.subject  '_notes.json']);
+session=[];
 if any(exist(notesFile,'file'))
     notes=jsondecode(fileread(notesFile));
     % get info about that session

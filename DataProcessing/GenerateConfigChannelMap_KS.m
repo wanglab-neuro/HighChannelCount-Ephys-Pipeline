@@ -13,7 +13,7 @@ dirListing = dir(initDir);
 % set (and create if necessary) a temp directory in the user path
 % tempDir=regexp(initDir,['\' filesep]);
 % tempDir=fullfile(initDir(1:tempDir(1)),'Temp');
-tempDir=fullfile(userpath,'Temp');
+tempDir=fullfile(initDir(1:2),'Temp');
 if ~exist(tempDir,'dir'); mkdir(tempDir); end
 
 if nargin==0 ||  isempty(recInfo)

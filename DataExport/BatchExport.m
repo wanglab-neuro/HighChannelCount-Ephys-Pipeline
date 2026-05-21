@@ -201,7 +201,7 @@ for fileNum=1:size(dataFiles,1)
     
     %% save spikes
     if ~isempty(spikes.clusters)
-        save([recordingName '_spikes'],'-struct','spikes');
+        save([recordingName '_spikes'],'-struct','spikes','-v7.3');
         recInfo.export.spikesFile=[recordingName '_spikes.mat'];
     end
     
@@ -213,8 +213,8 @@ for fileNum=1:size(dataFiles,1)
         else
             laserTTL=laserTTL([laserTTL.samplingRate]==1000);
             % convert timebase to seconds
-            laserTTL.start=single(laserTTL.start)/laserTTL.samplingRate;
-            laserTTL.end=single(laserTTL.end)/laserTTL.samplingRate;
+            laserTTL.start=double(laserTTL.start)/laserTTL.samplingRate;
+            laserTTL.end=double(laserTTL.end)/laserTTL.samplingRate;
         end
         %swap dimensions if necessary
         if size(laserTTL.start,1)<size(laserTTL.start,2)
@@ -224,7 +224,7 @@ for fileNum=1:size(dataFiles,1)
         
         % save binary file
         fileID = fopen([recordingName '_optoTTLs.dat'],'w');
-        fwrite(fileID,[laserTTL.start,laserTTL.end]','single'); %laserTTL.end'
+        fwrite(fileID,[laserTTL.start,laserTTL.end]','double'); %laserTTL.end'
         fclose(fileID);
         %save timestamps in seconds units as .csv
         writematrix([laserTTL.start,laserTTL.end],[recordingName '_optoTTLs.csv']); %,...
@@ -234,6 +234,10 @@ for fileNum=1:size(dataFiles,1)
     
     %% or save trial TTLs (to be streamlined)
     if exist('trialTTL','var') && ~isempty(trialTTL) && ~isempty(trialTTL(1).start)
+        if numel(trialTTL) > 1
+            disp(['Found ' num2str(numel(trialTTL)) ' trialTTLs, using last only (should be analog).'])
+            trialTTL = trialTTL(end);
+        end
         %swap dimensions if necessary
         if size(trialTTL.start,1)<size(trialTTL.start,2)
             trialTTL.start=trialTTL.start';
@@ -242,16 +246,15 @@ for fileNum=1:size(dataFiles,1)
         
         % save binary file
         fileID = fopen([recordingName '_trialTTLs.dat'],'w');
-        fwrite(fileID,[trialTTL.start,trialTTL.end]','single'); %trialTTL.end'
+        fwrite(fileID,[trialTTL.start,trialTTL.end]','double'); %trialTTL.end'
         fclose(fileID);
         %save timestamps in seconds units as .csv
-        dlmwrite([recordingName '_trialTTLs.csv'],[trialTTL.start,trialTTL.end],...
-            'delimiter', ',', 'precision', '%5.4f');
+        writematrix([trialTTL.start,trialTTL.end],[recordingName '_trialTTLs.csv']);
         recInfo.export.TTLs={[recordingName '_trialTTLs.dat'];[recordingName '_trialTTLs.csv']};
     end
     
     %% save video sync TTL data
-    if exist('videoTTL','var') || (exist('frameCaptureTime','var') && ~isempty(frameCaptureTime))
+    if (exist('videoTTL','var') && ~isempty(videoTTL)) || (exist('frameCaptureTime','var') && ~isempty(frameCaptureTime))
         fileID = fopen([recordingName '_vSyncTTLs.dat'],'w');
         if exist('videoTTL','var') && isfield(videoTTL,'start') && ~isempty(videoTTL(1).start)
             %swap dimensions if necessary
@@ -267,7 +270,7 @@ for fileNum=1:size(dataFiles,1)
             frameCaptureTime = frameCaptureTime(1,frameCaptureTime(2,:)<0)';
             %             frameCaptureTime=[round(frameCaptureTime(1));round(frameCaptureTime(1))+cumsum(round(diff(frameCaptureTime)))];
         end
-        fwrite(fileID,frameCaptureTime,'single'); %'int32' %just save one single column
+        fwrite(fileID,frameCaptureTime,'double'); %'int32' %just save one single column
         fclose(fileID);
         recInfo.export.vSync = [recordingName '_vSyncTTLs.dat'];
         copyfile([recordingName '_vSyncTTLs.dat'],fullfile(rootDir,[recordingName '_vSyncTTLs.dat']));
@@ -281,8 +284,8 @@ for fileNum=1:size(dataFiles,1)
         else
             actuatorTTL=actuatorTTL([actuatorTTL.samplingRate]==1000);
             % convert timebase to seconds
-            actuatorTTL.start=single(actuatorTTL.start)/actuatorTTL.samplingRate;
-            actuatorTTL.end=single(actuatorTTL.end)/actuatorTTL.samplingRate;
+            actuatorTTL.start=double(actuatorTTL.start)/actuatorTTL.samplingRate;
+            actuatorTTL.end=double(actuatorTTL.end)/actuatorTTL.samplingRate;
         end
         %swap dimensions if necessary
         if size(actuatorTTL.start,1)<size(actuatorTTL.start,2)
@@ -292,11 +295,10 @@ for fileNum=1:size(dataFiles,1)
         
         % save binary file
         fileID = fopen([recordingName '_actuators_TS.dat'],'w');
-        fwrite(fileID,[actuatorTTL.start';actuatorTTL.end'],'single'); %
+        fwrite(fileID,[actuatorTTL.start';actuatorTTL.end'],'double'); %
         fclose(fileID);
         %save timestamps in seconds units as .csv (supersedes lasers if needed: rename as _trial.csv)
-        dlmwrite([recordingName '_actuators_TS.csv'],[actuatorTTL.start;actuatorTTL.end]',...
-            'delimiter', ',', 'precision', '%5.4f');
+        writematrix([actuatorTTL.start; actuatorTTL.end]',[recordingName '_actuators_TS.csv']);
         recInfo.export.actuators_TS={[recordingName '_actuators_TS.dat'];...
             [recordingName '_actuators_TS.csv']}; %[recordingName '_export_trial.mat']};
     end

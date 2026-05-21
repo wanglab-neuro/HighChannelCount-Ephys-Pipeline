@@ -22,7 +22,8 @@ try
         TTLs=LoadEphys_NPY(dName);
     end
 
-catch
+catch e
+    disp(e)
     disp('Failed loading ephys data');
 end
 cd(currDir);

@@ -12,7 +12,7 @@ for fileNum=1:size(dataFiles,1)
     %% get recording's info
     recInfo = allRecInfo{fileNum};
     if isempty(recInfo); continue; end
-    
+
     %% create probe file for JRC
     % load probe file
     dirListing = dir(cd);
@@ -28,23 +28,25 @@ for fileNum=1:size(dataFiles,1)
             fullfile(filePath,'DataExport', 'probemaps'));
         copyfile(fullfile(probePathName,probeFileName),fullfile(cd,probeFileName));
     end
-    if contains(probeFileName,'.json') %|| contains(probeFileName,'.prb')
+    if contains(probeFileName,'.json')
         probeLayout = fileread(probeFileName);
         recInfo.probeLayout = jsondecode(probeLayout);
+        probeParams.probeFileName=probeFileName(1:end-5);
     else
         probeLayout=load(probeFileName);
         flnm=fieldnames(probeLayout);
         recInfo.probeLayout=probeLayout.(flnm{1});
+        probeParams.probeFileName=probeFileName(1:end-4);
     end
     remapped=false;
-    probeParams.probeFileName=probeFileName(1:end-4);
-    try %non generic probe
-        probeParams.probeFileName=replace(regexp(probeParams.probeFileName,'\w+(?=Probe)','match','once'),'_','');
+    try
+        if ~isempty(replace(regexp(probeParams.probeFileName,'\w+(?=Probe)','match','once'),'_','')) %non generic probe
+            probeParams.probeFileName=replace(regexp(probeParams.probeFileName,'\w+(?=Probe)','match','once'),'_','');
+        end
     catch
     end
-    if isempty(probeParams.probeFileName); probeParams.probeFileName=probeFileName; end
-    probeParams.numChannels=numel({recInfo.probeLayout.Electrode}); %or check recInfo.signals.channelInfo.channelName %number of channels
-    
+    probeParams.numChannels=numel([recInfo.probeLayout.Electrode]); %number of channels
+
     if isfield(recInfo,'probeLayout')
         if isfield(recInfo.probeLayout,'surfaceDim')
             probeParams.pads=recInfo.probeLayout.surfaceDim;
@@ -73,12 +75,11 @@ for fileNum=1:size(dataFiles,1)
         end
         probeParams.shanks=[recInfo.probeLayout.Shank];
         probeParams.shanks=probeParams.shanks(probeParams.connected);
-        % probeParams.shanks=probeParams.shanks(~isnan([recInfo.probeLayout.Shank]));
-        
+
         %now adjust
         probeParams.numChannels=sum(probeParams.connected);
         probeParams.connected=logical(probeParams.chanMap);
-        
+
         if max(probeParams.chanMap)>probeParams.numChannels
             if  numel(probeParams.chanMap)==probeParams.numChannels
                 %fine, just need adjusting channel numbers
@@ -88,13 +89,7 @@ for fileNum=1:size(dataFiles,1)
                 disp('There''s an issue with the channel map')
             end
         end
-        
-        %geometry:
-        %         Location of each site in micrometers. The first column corresponds
-        %         to the width dimension and the second column corresponds to the depth
-        %         dimension (parallel to the probe shank).
-        
-        
+
         if isfield(recInfo.probeLayout,'geometry')
             probeParams.geometry=recInfo.probeLayout.geometry;
         else
@@ -128,20 +123,23 @@ for fileNum=1:size(dataFiles,1)
         else
             probeParams.pads=[16 10];
         end
-        
+
         probeParams.maxSite=4; % Max number of sites to consider for merging
-        
+
     end
-    
+
     %move to export folder
-    exportFolder=dirListing(~cellfun('isempty',cellfun(@(x) strfind(x,allRecInfo{fileNum}.recordingName),...
+    if ~isfield(allRecInfo{fileNum},'baseName')
+        allRecInfo{fileNum}.baseName=allRecInfo{fileNum}.recordingName;
+    end
+    exportFolder=dirListing(~cellfun('isempty',cellfun(@(x) strfind(x,allRecInfo{fileNum}.baseName),...
         {dirListing.name},'UniformOutput',false))).name;
     cd(exportFolder);
     probeParams.probeFileName=regexp(probeFileName,'\w+(?=\W)','match','once');
-    
+
     %% Generate JRClust probe file
     GenerateJRClustProbeFile(probeParams);
-       
+
     %% Generate .meta file (will be used later for import of KS result into JRClust)
     % find data and probe files
     dirListing=dir(cd);
@@ -150,7 +148,7 @@ for fileNum=1:size(dataFiles,1)
     exportFileName=exportFileName(1:end-4);
     probeFileName=dirListing(~cellfun('isempty',cellfun(@(x) strfind(x,'.prb'),...
         {dirListing.name},'UniformOutput',false))).name;
-    
+
     % fill values
     if contains(allRecInfo{1, 1}.sys,'OpenEphys')
         voltRange=0.00639;
@@ -168,7 +166,7 @@ for fileNum=1:size(dataFiles,1)
     elseif isfield(recInfo,'numRecChan')
         nChans=recInfo.numRecChan;
     end
-    
+
     % create file
     fileID = fopen([exportFileName '.meta'],'w');
     fprintf(fileID,'nChans = %d\r',nChans);
@@ -178,7 +176,6 @@ for fileNum=1:size(dataFiles,1)
     fprintf(fileID,'rangeMin = %1.5f\r',-voltRange);
     fprintf(fileID,'adcBits = %d\r',16);
     fprintf(fileID,'gain = %d\r',1);
-    %fprintf(fileID,'dataType = %s\r', 'int16'); older JRC
     fprintf(fileID,'dataTypeRaw = %s\r', 'int16');
     fprintf(fileID,'dataTypeExtracted = %s\r', 'int16');
     fprintf(fileID,'probe_file = %s\r', probeFileName(1:end-4));
@@ -188,12 +185,8 @@ for fileNum=1:size(dataFiles,1)
     fprintf(fileID,'psthTimeBin = %1.3f\r',0.002);
     fprintf(fileID,'psthXTick = %1.2f\r',0.1);
     fclose(fileID);
-    
+
     % go back to root dir
     cd ..
 end
 fclose(batchFileID);
-
-%clearvars -except fileNum;
-% who global; clearvars -global; % if more crashes on Linux, start Matlab with software opengl (./matlab -softwareopengl)
-
