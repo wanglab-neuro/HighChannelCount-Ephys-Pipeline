@@ -1,0 +1,7 @@
+[submodule "SpikeSorting/Kilosort3"]
+	path = SpikeSorting/Kilosort3
+	url = https://github.com/MouseLand/Kilosort
+	branch = kilosort3
+[submodule "SpikeSorting/npy-matlab"]
+	path = SpikeSorting/npy-matlab
+	url = https://github.com/kwikteam/npy-matlab

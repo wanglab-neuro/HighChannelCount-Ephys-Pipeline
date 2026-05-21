@@ -1,24 +1,18 @@
 # High Channel Count Ephys Pipeline
 
-MATLAB pipeline for processing silicon probe electrophysiology data (Blackrock Microsystems acquisition) for the Peri-Head Distance project.
-Covers the full workflow from raw data export through spike sorting, Phy curation, and waveform analysis.
+MATLAB pipeline for processing silicon probe electrophysiology data (Blackrock Microsystems acquisition) for the [Peri-Head Distance project](https://github.com/wanglab-neuro/2026_Xiao-Severson_Peri-head-distance).  
+Covers the full processing workflow from raw data export through spike sorting, Phy curation, and waveform analysis.
 
 ## Dependencies
 
-The pipeline requires two external packages that are not bundled here. Add them as git submodules (or clone them manually) into the `SpikeSorting/` directory:
-
-```
-git submodule add https://github.com/MouseLand/Kilosort SpikeSorting/Kilosort3
-git submodule add https://github.com/kwikteam/npy-matlab SpikeSorting/npy-matlab
-```
-
+The pipeline requires two external packages (Kilosort3 and npy-matlab) that are included as git submodules.
 When cloning this repo, initialize submodules with:
 
 ```
 git clone --recurse-submodules https://github.com/wanglab-neuro/HighChannelCount-Ephys-Pipeline
 ```
 
-Or if already cloned:
+Or if the repo is already cloned:
 
 ```
 git submodule update --init --recursive
