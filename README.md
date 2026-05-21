@@ -1,6 +1,9 @@
 # High Channel Count Ephys Pipeline
 
 MATLAB pipeline for processing silicon probe electrophysiology data (Blackrock Microsystems acquisition) for the [Peri-Head Distance project](https://github.com/wanglab-neuro/2026_Xiao-Severson_Peri-head-distance).  
+
+Based on the [HCCE pipeline](https://github.com/wanglab-neuro/HighChannelCount-Ephys-Pipeline.git). The branch `Wenxi_PHD` is the version of record for the Peri-Head Distance project's paper.
+ 
 Covers the full processing workflow from raw data export through spike sorting, Phy curation, and waveform analysis.
 
 ## Dependencies
